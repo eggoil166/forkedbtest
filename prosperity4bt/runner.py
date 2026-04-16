@@ -1,3 +1,5 @@
+# prosperity4bt/runner.py
+
 import os
 from contextlib import closing, redirect_stdout
 from io import StringIO
@@ -40,7 +42,6 @@ def prepare_state(state: TradingState, data: BacktestData) -> None:
             order_depth.sell_orders[price] = -volume
 
         state.order_depths[product] = order_depth
-
         state.listings[product] = Listing(product, product, 1)
 
     observation_row = data.observations.get(state.timestamp)
@@ -59,24 +60,23 @@ def prepare_state(state: TradingState, data: BacktestData) -> None:
         )
 
         state.observations = Observation(
-            plainValueObservations={}, conversionObservations={"MAGNIFICENT_MACARONS": conversion_observation}
+            plainValueObservations={},
+            conversionObservations={"MAGNIFICENT_MACARONS": conversion_observation},
         )
 
 
 def type_check_orders(orders: dict[Symbol, list[Order]]) -> None:
     for key, value in orders.items():
         if not isinstance(key, str):
-            raise ValueError(f"Orders key '{key}' is of type {type(key)}, expected a str")
+            raise ValueError(f"Orders key '{key}' must be str")
 
         for order in value:
             if not isinstance(order.symbol, str):
-                raise ValueError(f"Order symbol of '{order}' is of type {type(order.symbol)}, expected a str")
-
+                raise ValueError("Order symbol must be str")
             if not isinstance(order.price, int):
-                raise ValueError(f"Order price of '{order}' is of type {type(order.price)}, expected an int")
-
+                raise ValueError("Order price must be int")
             if not isinstance(order.quantity, int):
-                raise ValueError(f"Order quantity of '{order}' is of type {type(order.quantity)}, expected an int")
+                raise ValueError("Order quantity must be int")
 
 
 def create_activity_logs(
@@ -93,27 +93,22 @@ def create_activity_logs(
         if position != 0:
             product_profit_loss += position * row.mid_price
 
-        bid_prices_len = len(row.bid_prices)
-        bid_volumes_len = len(row.bid_volumes)
-        ask_prices_len = len(row.ask_prices)
-        ask_volumes_len = len(row.ask_volumes)
-
         columns = [
             result.day_num,
             state.timestamp,
             product,
-            row.bid_prices[0] if bid_prices_len > 0 else "",
-            row.bid_volumes[0] if bid_volumes_len > 0 else "",
-            row.bid_prices[1] if bid_prices_len > 1 else "",
-            row.bid_volumes[1] if bid_volumes_len > 1 else "",
-            row.bid_prices[2] if bid_prices_len > 2 else "",
-            row.bid_volumes[2] if bid_volumes_len > 2 else "",
-            row.ask_prices[0] if ask_prices_len > 0 else "",
-            row.ask_volumes[0] if ask_volumes_len > 0 else "",
-            row.ask_prices[1] if ask_prices_len > 1 else "",
-            row.ask_volumes[1] if ask_volumes_len > 1 else "",
-            row.ask_prices[2] if ask_prices_len > 2 else "",
-            row.ask_volumes[2] if ask_volumes_len > 2 else "",
+            row.bid_prices[0] if len(row.bid_prices) > 0 else "",
+            row.bid_volumes[0] if len(row.bid_volumes) > 0 else "",
+            row.bid_prices[1] if len(row.bid_prices) > 1 else "",
+            row.bid_volumes[1] if len(row.bid_volumes) > 1 else "",
+            row.bid_prices[2] if len(row.bid_prices) > 2 else "",
+            row.bid_volumes[2] if len(row.bid_volumes) > 2 else "",
+            row.ask_prices[0] if len(row.ask_prices) > 0 else "",
+            row.ask_volumes[0] if len(row.ask_volumes) > 0 else "",
+            row.ask_prices[1] if len(row.ask_prices) > 1 else "",
+            row.ask_volumes[1] if len(row.ask_volumes) > 1 else "",
+            row.ask_prices[2] if len(row.ask_prices) > 2 else "",
+            row.ask_volumes[2] if len(row.ask_volumes) > 2 else "",
             row.mid_price,
             product_profit_loss,
         ]
@@ -129,45 +124,54 @@ def enforce_limits(
     limits_override: Optional[dict[str, int]] = None,
 ) -> None:
     sandbox_log_lines = []
+
     for product in data.products:
         product_orders = orders.get(product, [])
         product_position = state.position.get(product, 0)
         lim = get_position_limit(product, limits_override)
 
-        total_long = sum(order.quantity for order in product_orders if order.quantity > 0)
-        total_short = sum(abs(order.quantity) for order in product_orders if order.quantity < 0)
+        total_long = sum(o.quantity for o in product_orders if o.quantity > 0)
+        total_short = sum(abs(o.quantity) for o in product_orders if o.quantity < 0)
 
         if product_position + total_long > lim or product_position - total_short < -lim:
-            sandbox_log_lines.append(f"Orders for product {product} exceeded limit of {lim} set")
-            orders.pop(product)
+            sandbox_log_lines.append(
+                f"Orders for product {product} exceeded limit of {lim}"
+            )
+            orders.pop(product, None)
 
-    if len(sandbox_log_lines) > 0:
+    if sandbox_log_lines:
         sandbox_row.sandbox_log += "\n" + "\n".join(sandbox_log_lines)
 
 
 def match_buy_order(
-    state: TradingState,
-    data: BacktestData,
-    order: Order,
-    market_trades: list[MarketTrade],
-    trade_matching_mode: TradeMatchingMode,
-    limits_override: Optional[dict[str, int]] = None,
-) -> list[Trade]:
+    state,
+    data,
+    order,
+    market_trades,
+    trade_matching_mode,
+    limits_override=None,
+):
     trades = []
 
     order_depth = state.order_depths[order.symbol]
-    price_matches = sorted(price for price in order_depth.sell_orders.keys() if price <= order.price)
+    price_matches = sorted(
+        price for price in order_depth.sell_orders.keys() if price <= order.price
+    )
+
     for price in price_matches:
         lim = get_position_limit(order.symbol, limits_override)
         pos = state.position.get(order.symbol, 0)
         max_buy = max(0, lim - pos)
+
         volume = min(order.quantity, abs(order_depth.sell_orders[price]), max_buy)
         if volume <= 0:
             continue
 
-        trades.append(Trade(order.symbol, price, volume, "SUBMISSION", "", state.timestamp))
+        trades.append(
+            Trade(order.symbol, price, volume, "SUBMISSION", "", state.timestamp)
+        )
 
-        state.position[order.symbol] = state.position.get(order.symbol, 0) + volume
+        state.position[order.symbol] = pos + volume
         data.profit_loss[order.symbol] -= price * volume
 
         order_depth.sell_orders[price] += volume
@@ -178,63 +182,39 @@ def match_buy_order(
         if order.quantity == 0:
             return trades
 
-    if trade_matching_mode == TradeMatchingMode.none:
-        return trades
-
-    for market_trade in market_trades:
-        if (
-            market_trade.sell_quantity == 0
-            or market_trade.trade.price > order.price
-            or (market_trade.trade.price == order.price and trade_matching_mode == TradeMatchingMode.worse)
-        ):
-            continue
-
-        lim = get_position_limit(order.symbol, limits_override)
-        pos = state.position.get(order.symbol, 0)
-        max_buy = max(0, lim - pos)
-        volume = min(order.quantity, market_trade.sell_quantity, max_buy)
-        if volume <= 0:
-            continue
-
-        trades.append(
-            Trade(order.symbol, order.price, volume, "SUBMISSION", market_trade.trade.seller, state.timestamp)
-        )
-
-        state.position[order.symbol] = state.position.get(order.symbol, 0) + volume
-        data.profit_loss[order.symbol] -= order.price * volume
-
-        market_trade.sell_quantity -= volume
-
-        order.quantity -= volume
-        if order.quantity == 0:
-            return trades
-
     return trades
 
 
 def match_sell_order(
-    state: TradingState,
-    data: BacktestData,
-    order: Order,
-    market_trades: list[MarketTrade],
-    trade_matching_mode: TradeMatchingMode,
-    limits_override: Optional[dict[str, int]] = None,
-) -> list[Trade]:
+    state,
+    data,
+    order,
+    market_trades,
+    trade_matching_mode,
+    limits_override=None,
+):
     trades = []
 
     order_depth = state.order_depths[order.symbol]
-    price_matches = sorted((price for price in order_depth.buy_orders.keys() if price >= order.price), reverse=True)
+    price_matches = sorted(
+        (price for price in order_depth.buy_orders.keys() if price >= order.price),
+        reverse=True,
+    )
+
     for price in price_matches:
         lim = get_position_limit(order.symbol, limits_override)
         pos = state.position.get(order.symbol, 0)
         max_sell = max(0, pos + lim)
+
         volume = min(abs(order.quantity), order_depth.buy_orders[price], max_sell)
         if volume <= 0:
             continue
 
-        trades.append(Trade(order.symbol, price, volume, "", "SUBMISSION", state.timestamp))
+        trades.append(
+            Trade(order.symbol, price, volume, "", "SUBMISSION", state.timestamp)
+        )
 
-        state.position[order.symbol] = state.position.get(order.symbol, 0) - volume
+        state.position[order.symbol] = pos - volume
         data.profit_loss[order.symbol] += price * volume
 
         order_depth.buy_orders[price] -= volume
@@ -245,67 +225,36 @@ def match_sell_order(
         if order.quantity == 0:
             return trades
 
-    if trade_matching_mode == TradeMatchingMode.none:
-        return trades
-
-    for market_trade in market_trades:
-        if (
-            market_trade.buy_quantity == 0
-            or market_trade.trade.price < order.price
-            or (market_trade.trade.price == order.price and trade_matching_mode == TradeMatchingMode.worse)
-        ):
-            continue
-
-        lim = get_position_limit(order.symbol, limits_override)
-        pos = state.position.get(order.symbol, 0)
-        max_sell = max(0, pos + lim)
-        volume = min(abs(order.quantity), market_trade.buy_quantity, max_sell)
-        if volume <= 0:
-            continue
-
-        trades.append(Trade(order.symbol, order.price, volume, market_trade.trade.buyer, "SUBMISSION", state.timestamp))
-
-        state.position[order.symbol] = state.position.get(order.symbol, 0) - volume
-        data.profit_loss[order.symbol] += order.price * volume
-
-        market_trade.buy_quantity -= volume
-
-        order.quantity += volume
-        if order.quantity == 0:
-            return trades
-
     return trades
 
 
 def match_order(
-    state: TradingState,
-    data: BacktestData,
-    order: Order,
-    market_trades: list[MarketTrade],
-    trade_matching_mode: TradeMatchingMode,
-    limits_override: Optional[dict[str, int]] = None,
-) -> list[Trade]:
+    state,
+    data,
+    order,
+    market_trades,
+    trade_matching_mode,
+    limits_override=None,
+):
     if order.quantity > 0:
-        return match_buy_order(state, data, order, market_trades, trade_matching_mode, limits_override)
+        return match_buy_order(
+            state, data, order, market_trades, trade_matching_mode, limits_override
+        )
     elif order.quantity < 0:
-        return match_sell_order(state, data, order, market_trades, trade_matching_mode, limits_override)
-    else:
-        return []
+        return match_sell_order(
+            state, data, order, market_trades, trade_matching_mode, limits_override
+        )
+    return []
 
 
 def match_orders(
-    state: TradingState,
-    data: BacktestData,
-    orders: dict[Symbol, list[Order]],
-    result: BacktestResult,
-    trade_matching_mode: TradeMatchingMode,
-    limits_override: Optional[dict[str, int]] = None,
-) -> None:
-    market_trades = {
-        product: [MarketTrade(t, t.quantity, t.quantity) for t in trades]
-        for product, trades in data.trades[state.timestamp].items()
-    }
-
+    state,
+    data,
+    orders,
+    result,
+    trade_matching_mode,
+    limits_override=None,
+):
     for product in data.products:
         new_trades = []
 
@@ -315,24 +264,15 @@ def match_orders(
                     state,
                     data,
                     order,
-                    market_trades.get(product, []),
+                    [],
                     trade_matching_mode,
                     limits_override,
                 )
             )
 
-        if len(new_trades) > 0:
+        if new_trades:
             state.own_trades[product] = new_trades
-            result.trades.extend([TradeRow(trade) for trade in new_trades])
-
-    for product, trades in market_trades.items():
-        for trade in trades:
-            trade.trade.quantity = min(trade.buy_quantity, trade.sell_quantity)
-
-        remaining_market_trades = [t.trade for t in trades if t.trade.quantity > 0]
-
-        state.market_trades[product] = remaining_market_trades
-        result.trades.extend([TradeRow(trade) for trade in remaining_market_trades])
+            result.trades.extend([TradeRow(t) for t in new_trades])
 
 
 def run_backtest(
@@ -345,6 +285,7 @@ def run_backtest(
     no_names: bool,
     show_progress_bar: bool,
     limits_override: Optional[dict[str, int]] = None,
+    reverse_intraday: bool = False,
 ) -> BacktestResult:
     data = read_day_data(file_reader, round_num, day_num, no_names)
 
@@ -352,8 +293,9 @@ def run_backtest(
     os.environ["PROSPERITY4BT_DAY"] = str(day_num)
 
     trader_data = ""
+
     state = TradingState(
-        traderData=trader_data,
+        traderData="",
         timestamp=0,
         listings={},
         order_depths={},
@@ -372,6 +314,9 @@ def run_backtest(
     )
 
     timestamps = sorted(data.prices.keys())
+    if reverse_intraday:
+        timestamps = list(reversed(timestamps))
+
     timestamps_iterator = tqdm(timestamps, ascii=True) if show_progress_bar else timestamps
 
     for timestamp in timestamps_iterator:
@@ -381,10 +326,7 @@ def run_backtest(
         prepare_state(state, data)
 
         stdout = StringIO()
-
-        # Tee calls stdout.close(), making stdout.getvalue() impossible
-        # This override makes getvalue() possible after close()
-        stdout.close = lambda: None  # type: ignore[method-assign]
+        stdout.close = lambda: None
 
         if print_output:
             with closing(Tee(stdout)):
@@ -404,6 +346,13 @@ def run_backtest(
         type_check_orders(orders)
         create_activity_logs(state, data, result)
         enforce_limits(state, data, orders, sandbox_row, limits_override)
-        match_orders(state, data, orders, result, trade_matching_mode, limits_override)
+        match_orders(
+            state,
+            data,
+            orders,
+            result,
+            trade_matching_mode,
+            limits_override,
+        )
 
     return result
